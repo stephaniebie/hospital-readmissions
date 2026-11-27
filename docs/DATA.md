@@ -12,17 +12,30 @@ We use 5 of the files:
 | `DE1_0_2008_to_2010_Inpatient_Claims_Sample_1.csv` | claim segment | 66,773 | Hospital stays and the readmission label |
 | `DE1_0_2008_to_2010_Outpatient_Claims_Sample_1.csv` | claim segment | 790,790 | Prior outpatient / ER use before each admission |
 
-## CMS real-world comparison data (hospital level)
+## Real-world comparison datasets
 
-The [CMS Provider Data Catalog readmissions search](https://data.cms.gov/provider-data/datasets?keyword%5B0%5D=Readmissions) includes **Unplanned Hospital Visits - Hospital** and **Unplanned Hospital Visits - State** tables. The hospital table reports facility-level 30-day measures (including condition-specific readmission rates and Hybrid HWR) over CMS reporting periods; it does not contain patient records or patient-level predictors. It can support descriptive comparisons of contemporary hospital performance, but cannot validate patient predictions, explain individual risk profiles, or be joined to the synthetic patient-level table. Do not pool its hospital rates with the synthetic stay labels.
+Professor feedback asked for real / more recent data. Public patient-level Medicare claims with a 30-day label are not freely downloadable, so we use several open sources at different grains and **link them to SynPUF only through shared patterns and cluster profiles** — never by joining rows. Analysis lives in `notebooks/real_vs_synthetic_eda.ipynb` (and the earlier hospital-focused `notebooks/real_world_cms_eda.ipynb`).
 
-Download `Unplanned_Hospital_Visits-Hospital.csv` from its CMS dataset page, then prepare a long table and a facility-by-measure wide table:
+| Source | Grain | Period | Role vs SynPUF |
+|---|---|---|---|
+| [UCI Diabetes 130-US Hospitals](https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+years+1999-2008) | patient encounter (diabetic cohort) | 1999–2008 | Only widely used public *patient-level* 30-day label; compare utilization patterns and k-means profiles |
+| [CMS Unplanned Hospital Visits – Hospital](https://data.cms.gov/provider-data/dataset/632h-zaca) / [State](https://data.cms.gov/provider-data/dataset/4gkm-5ypv) | facility or state × measure | current CMS window | Contemporary hospital-level 30-day rates (incl. Hybrid HWR); cannot validate patient predictions |
+| [CMS HRRP FY2026](https://data.cms.gov/provider-data/dataset/9n3s-kdb3) | facility × condition | FY2026 program | Excess readmission ratios (predicted/expected), not raw probabilities |
+| [California HCAI all-cause unplanned 30-day](https://data.chhs.ca.gov/dataset/all-cause-unplanned-30-day-hospital-readmission-rate-california) | strata × year (age/sex/race/payer/county) | 2011–latest | Demographic and time trends; unadjusted statewide rates |
+
+Download everything into git-ignored `archive/real_world/`:
 
 ```bash
-python scripts/prepare_cms_readmissions.py path/to/Unplanned_Hospital_Visits-Hospital.csv
+python scripts/get_real_world_data.py
 ```
 
-Outputs go to `cleaned_data/cms_readmissions/` and are ignored by git. The long file retains measure identifiers and reporting-period/footnote fields. The wide file pivots the CMS `Score` by facility and measure, keeping clinical measures separate. Scores remain in CMS units (typically percent); text suppression values become missing, never zero. Compare like measures and reporting periods only. The state table has a different grain and should be explored separately from facility rows.
+Optional CMS hospital long/wide prep (also git-ignored outputs):
+
+```bash
+python scripts/prepare_cms_readmissions.py archive/real_world/Unplanned_Hospital_Visits-Hospital.csv
+```
+
+**What we found (high level):** SynPUF’s overall 30-day rate (~9.6%) is below contemporary CMS hospital-wide scores and below classic Medicare benchmarks. The **prior-inpatient-use gradient** appears in both SynPUF and UCI (≈8.5% with zero prior stays in both; high utilizers rise in both, steeper in UCI). Diabetes-flagged SynPUF stays (~10.8%) sit close to UCI’s 11.2% 30-day rate. Soft k-means clusters in both patient-level sources still order by readmission risk. CMS/CA files support aggregate context only — do not pool their rates with synthetic stay labels.
 
 ## Getting it
 
