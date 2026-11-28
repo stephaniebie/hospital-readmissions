@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import kagglehub
@@ -36,29 +36,80 @@ def load_data(source: str | int, path: str | list = None):
         for fp in Path(directory).glob("*")
     }
 
-def parse_dt(d, in_days=True):
+def _parse_cms_date(values: pd.Series) -> pd.Series:
     """
-    Parse date
+    Parse CMS claim dates stored as YYYYMMDD
     """
-    date = str(d)
-    if date in ["None", "nan"]:
-        return d
-    fractional_day = 0
-    if "/" in date:
-        # Deal with inconsistent date format for HDHI dataset
+    values = values.astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
+    return pd.to_datetime(values, format="%Y%m%d", errors="coerce")
+
+
+def _parse_hdhi_date(values: pd.Series) -> pd.Series:
+    """
+    Parse HDHI dates stored as either DD/MM/YYYY or MM/DD/YYYY
+    """
+    parsed = []
+    for value in values:
+        if pd.isna(value):
+            parsed.append(pd.NaT)
+            continue
+
+        text = str(value).strip()
         try:
-            t = datetime.strptime(date, "%d/%m/%Y").timestamp()
-        except:
-            t = datetime.strptime(date, "%m/%d/%Y").timestamp()
-        if not in_days:
-            return t*86400
-    else:
-        if "." in date:
-            fractional_day = date.split(".")[-1]
-        t = (datetime.strptime(date.split(".")[0], "%Y%m%d") + timedelta(days=float(f"0.{fractional_day}"))).timestamp()
-        if in_days:
-            return t/86400
-    return t
+            parsed.append(datetime.strptime(text, "%d/%m/%Y"))
+        except ValueError:
+            try:
+                parsed.append(datetime.strptime(text, "%m/%d/%Y"))
+            except ValueError:
+                parsed.append(pd.NaT)
+    return pd.Series(parsed, index=values.index, dtype="datetime64[ns]")
+
+
+def _add_readmission_outcome(
+    df: pd.DataFrame,
+    patient_col: str,
+    admission_col: str,
+    discharge_col: str,
+    date_parser,
+) -> pd.DataFrame:
+    """
+    Add readmission outcome to DataFrame
+
+    A positive outcome is a subsequent admission from discharge through day 30.
+    A negative outcome requires either a later admission beyond day 30 or a full
+    30 days of observed follow-up after discharge. Otherwise the outcome is
+    censored and ``readmitted_30d`` remains missing.
+    """
+    updated_df = df.copy()
+    updated_df["admission_date"] = date_parser(updated_df[admission_col])
+    updated_df["discharge_date"] = date_parser(updated_df[discharge_col])
+    updated_df = updated_df.sort_values(
+        [patient_col, "admission_date"], kind="stable", na_position="last"
+    ).reset_index(drop=True)
+
+    # Missing patient IDs must not be treated as one shared patient.
+    next_admission = updated_df.groupby(patient_col)["admission_date"].shift(-1)
+    gap_days = (next_admission - updated_df["discharge_date"]).dt.total_seconds() / 86400
+    updated_df["days_to_next_admission"] = gap_days
+
+    observation_end = updated_df["discharge_date"].max()
+    complete_followup = updated_df["discharge_date"].notna() & (
+        updated_df["discharge_date"] + pd.Timedelta(days=30) <= observation_end
+    )
+    valid_gap = gap_days.notna() & gap_days.ge(0)
+    positive = valid_gap & gap_days.le(30)
+    negative = (valid_gap & gap_days.gt(30)) | (gap_days.isna() & complete_followup)
+    overlap = gap_days.lt(0)
+
+    updated_df["readmitted_30d"] = pd.Series(pd.NA, index=updated_df.index, dtype="boolean")
+    updated_df.loc[positive, "readmitted_30d"] = True
+    updated_df.loc[negative, "readmitted_30d"] = False
+    updated_df["readmitted"] = "Censored"
+    updated_df.loc[negative & gap_days.isna(), "readmitted"] = "NO"
+    updated_df.loc[valid_gap & gap_days.gt(30), "readmitted"] = ">30"
+    updated_df.loc[positive, "readmitted"] = "<30"
+    updated_df.loc[overlap, "readmitted"] = "Invalid/overlap"
+    return updated_df
 
 def load_synthetic_data(verbose: bool = False) -> pd.DataFrame:
     """
@@ -69,23 +120,22 @@ def load_synthetic_data(verbose: bool = False) -> pd.DataFrame:
         print("Loading synthetic data...")
 
     synthetic_data = load_data(source=SYNTHETIC_SOURCE, path=SYNTHETIC_PATH)
-    cleaned_synthetic_data = synthetic_data.sort_values(["DESYNPUF_ID", "CLM_ADMSN_DT"]).copy()
-    cleaned_synthetic_data = cleaned_synthetic_data.reset_index()
-
-    # Assume readmission as number of times a patient appears in the dataset
-    stays_per_patient = cleaned_synthetic_data["DESYNPUF_ID"].value_counts()
-    readmitted_patients = list(stays_per_patient[stays_per_patient > 1].index)
-
+    cleaned_synthetic_data = _add_readmission_outcome(
+        synthetic_data,
+        patient_col="DESYNPUF_ID",
+        admission_col="CLM_ADMSN_DT",
+        discharge_col="CLM_THRU_DT",
+        date_parser=_parse_cms_date,
+    )
     if verbose:
-        print(f"Number of readmitted patients: {len(readmitted_patients)}")
-        print(f"Total number of patients: {len(stays_per_patient)}")
-        print(f"Readmitted rate: {len(readmitted_patients) / len(stays_per_patient) * 100:.2f}%")
-
-    # Calculate time between stays and categorize by 30-day cutoff
-    days_until_next_admit = cleaned_synthetic_data.groupby("DESYNPUF_ID")["CLM_ADMSN_DT"].shift(-1).apply(parse_dt) - cleaned_synthetic_data.groupby("DESYNPUF_ID")["CLM_ADMSN_DT"].shift(0).apply(parse_dt)
-    cleaned_synthetic_data["readmitted"] = [">30" if d > 30 else "<30" if d <= 30 else "No" for d in days_until_next_admit]
-    if verbose:
-        print(cleaned_synthetic_data["readmitted"].value_counts())
+        eligible = cleaned_synthetic_data["readmitted_30d"].notna()
+        readmitted_patients = cleaned_synthetic_data.loc[
+            cleaned_synthetic_data["readmitted_30d"].eq(True), "DESYNPUF_ID"
+        ].nunique()
+        print(f"Patients with a 30-day readmission: {readmitted_patients}")
+        print(f"Total patients: {cleaned_synthetic_data['DESYNPUF_ID'].nunique()}")
+        print(f"Eligible encounters: {eligible.sum()} / {len(cleaned_synthetic_data)}")
+        print(cleaned_synthetic_data["readmitted"].value_counts(dropna=False))
     
     return cleaned_synthetic_data
 
@@ -98,13 +148,19 @@ def load_uci_data(verbose: bool = False) -> pd.DataFrame:
         print("Loading UCI data...")
 
     uci_data = load_data(source=UCI_SOURCE, path=UCI_PATH)
-    readmitted_patients = uci_data[uci_data["readmitted"] != "No"]
+    uci_data = uci_data.copy()
+    labels = uci_data["readmitted"].astype("string").str.strip().str.upper()
+    uci_data["readmitted_30d"] = pd.Series(pd.NA, index=uci_data.index, dtype="boolean")
+    uci_data.loc[labels.eq("<30"), "readmitted_30d"] = True
+    uci_data.loc[labels.isin([">30", "NO"]), "readmitted_30d"] = False
     stays_per_patient = uci_data["patient_nbr"].value_counts()
     if verbose:
-        print(f"Number of readmitted patients: {len(readmitted_patients)}")
-        print(f"Total number of patients: {len(stays_per_patient)}")
-        print(f"Readmitted rate: {len(readmitted_patients) / len(stays_per_patient) * 100:.2f}%")
-
+        readmitted_patients = uci_data.loc[
+            uci_data["readmitted_30d"].eq(True), "patient_nbr"
+        ].nunique()
+        print(f"Patients with a 30-day readmission: {readmitted_patients}")
+        print(f"Total patients: {len(stays_per_patient)}")
+        print(f"Eligible encounters: {uci_data['readmitted_30d'].notna().sum()} / {len(uci_data)}")
         print(uci_data["readmitted"].value_counts())
     return uci_data
 
@@ -117,22 +173,21 @@ def load_hdhi_data(verbose: bool = False) -> pd.DataFrame:
         print("Loading HDHI data...")
 
     hdhi_data = load_data(source=HDHI_SOURCE, path=HDHI_PATH)
-    cleaned_hdhi_data = hdhi_data.sort_values(["MRD No.", "D.O.A"]).copy()
-    cleaned_hdhi_data = cleaned_hdhi_data.reset_index()
-
-    # Assume readmission as number of times a patient appears in the dataset
-    stays_per_patient = cleaned_hdhi_data["MRD No."].value_counts()
-    readmitted_patients = list(stays_per_patient[stays_per_patient > 1].index)
-
+    cleaned_hdhi_data = _add_readmission_outcome(
+        hdhi_data,
+        patient_col="MRD No.",
+        admission_col="D.O.A",
+        discharge_col="D.O.D",
+        date_parser=_parse_hdhi_date,
+    )
     if verbose:
-        print(f"Number of readmitted patients: {len(readmitted_patients)}")
-        print(f"Total number of patients: {len(stays_per_patient)}")
-        print(f"Readmitted rate: {len(readmitted_patients) / len(stays_per_patient) * 100:.2f}%")
-
-    # Calculate time between stays and categorize by 30-day cutoff
-    days_until_next_admit = cleaned_hdhi_data.groupby("MRD No.")["D.O.A"].shift(-1).apply(parse_dt) - cleaned_hdhi_data.groupby("MRD No.")["D.O.A"].shift(0).apply(parse_dt)
-    cleaned_hdhi_data["readmitted"] = [">30" if d > 30 else "<30" if d <= 30 else "No" for d in days_until_next_admit]
-    if verbose:
-        print(cleaned_hdhi_data["readmitted"].value_counts())
+        eligible = cleaned_hdhi_data["readmitted_30d"].notna()
+        readmitted_patients = cleaned_hdhi_data.loc[
+            cleaned_hdhi_data["readmitted_30d"].eq(True), "MRD No."
+        ].nunique()
+        print(f"Patients with a 30-day readmission: {readmitted_patients}")
+        print(f"Total patients: {cleaned_hdhi_data['MRD No.'].nunique()}")
+        print(f"Eligible encounters: {eligible.sum()} / {len(cleaned_hdhi_data)}")
+        print(cleaned_hdhi_data["readmitted"].value_counts(dropna=False))
     
     return cleaned_hdhi_data
