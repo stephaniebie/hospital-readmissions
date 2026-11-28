@@ -15,11 +15,12 @@ dependencies = [
     "kagglehub",
     "matplotlib",
     "numpy",
-    "pandas>=2.2,<3",  # data-cleaning.ipynb breaks on pandas 3 (new string dtype)
+    "pandas",
     "plotly",
     "pyarrow",
     "scikit-learn",
     "scipy",
+    "ucimlrepo",
 ]
 
 [project.optional-dependencies]

@@ -16,9 +16,9 @@ We predict 30-day readmission for Medicare hospital stays with a decision tree a
 | Member | Section | GitHub | Current focus (due Sat 11/28) |
 |---|---|---|---|
 | Ryan Kerwick | 4502 | RyanKerwick | Tune & compare models; clustering model |
-| Tanmayee Potu | 4502 | | Tune & compare models; clustering model |
+| Tanmayee Potu | 4502 | TanmayeePotu | Tune & compare models; clustering model |
 | Jeremy Varghese | 5502 | Jeva2021 | New datasets + preprocessing |
-| Stephanie Bie | 5502 | stephaniebie | New datasets + preprocessing |
+| Stephanie Bie | 5502 | stephaniebie | New datasets + preprocessing + complete refactor for delivery |
 
 **Final presentation: Thursday 12/3** (exact time slot TBD). Full timeline in [`docs/TEAM.md`](docs/TEAM.md).
 
