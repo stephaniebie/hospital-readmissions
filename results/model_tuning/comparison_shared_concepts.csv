@@ -1,0 +1,11 @@
+,SynPUF rank,UCI rank
+prior inpatient,12,1
+prior ER,18,4
+age,15,6
+diagnosis count,10,7
+heart failure,4,10
+length of stay,27,13
+prior outpatient,17,16
+kidney,3,25
+sex,23,27
+COPD,2,31

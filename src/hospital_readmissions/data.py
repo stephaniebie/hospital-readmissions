@@ -2,16 +2,19 @@
 
 Everything the model notebooks (decision tree, random forest, tuning, clustering)
 need in common lives here, so every notebook uses the same column names, the same
-27 features and the same patient-level train/test split as the checkpoint results.
+27 features and the same patient-level train/test split.
 
-    from hospital_readmissions.data import load_readmit, patient_split, RECOMMENDED, TARGET
+    from hospital_readmissions.data import load_synpuf, patient_split, RECOMMENDED, TARGET
 
-    df = load_readmit()                      # 63,874 stays, readable column names
-    train, test = patient_split(df)          # same split as feature_selection.ipynb
+    df = load_synpuf()                       # 63,708 stays (ages 18-100), readable column names
+    train, test = patient_split(df)          # whole patients in train or test
     X_train, y_train = train[RECOMMENDED], train[TARGET]
 
-The column dictionary below is copied from notebooks/feature_selection.ipynb
- If you change a name or decision there, change it here too.
+``load_readmit()`` returns the full cleaned table (63,874 stays, all ages). If the cleaned
+Parquet tables are missing, it builds them from the raw DE-SynPUF CSVs with
+``hospital_readmissions.synpuf`` (about a minute).
+
+The column dictionary below is copied from the Phase 3 feature_selection.ipynb (on main).
 """
 from __future__ import annotations
 
@@ -103,15 +106,22 @@ RECOMMENDED_NO_FLAGS = [c for c in RECOMMENDED if c not in CHRONIC_FLAGS]
 # Known only at discharge, not at admission. Drop these for an admission-time model.
 DISCHARGE_TIME_FEATURES = ["length_of_stay_days", "total_payment"]
 
+# What a hospital could score the moment a patient is admitted: no same-year flags, no discharge-time columns.
+ADMISSION_TIME = [c for c in RECOMMENDED_NO_FLAGS if c not in DISCHARGE_TIME_FEATURES]
+
+# Same age filter as preprocessing.clean_cms_synthetic (drops 166 stays with a recorded age over 100),
+# so the SynPUF row counts match across the clustering and modeling notebooks.
+AGE_RANGE = (18, 100)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def find_cleaned_dir() -> Path:
+def find_cleaned_dir(build: bool = True) -> Path:
     """Return the folder holding the cleaned Parquet tables.
 
     Checks $CMS_OUTPUT_DIR first, then cleaned_data/ at the repo root, then
-    notebooks/cleaned_data/ (where data-cleaning.ipynb writes when Jupyter runs it
-    from the notebooks folder).
+    notebooks/cleaned_data/. If none has them and ``build`` is true, runs the cleaning
+    pipeline in ``hospital_readmissions.synpuf`` (downloads the raw CSVs if needed).
     """
     candidates = []
     if os.environ.get("CMS_OUTPUT_DIR"):
@@ -124,9 +134,12 @@ def find_cleaned_dir() -> Path:
     for c in candidates:
         if (c / "readmit_df.parquet").exists():
             return c
+    if build:
+        from hospital_readmissions.synpuf import build_and_save
+        return build_and_save()
     raise FileNotFoundError(
-        "readmit_df.parquet not found. Run notebooks/data-cleaning.ipynb first "
-        "(see docs/DATA.md), or set CMS_OUTPUT_DIR to the folder that holds it. "
+        "readmit_df.parquet not found. Call hospital_readmissions.data.load_readmit() to build it, "
+        "or set CMS_OUTPUT_DIR to the folder that holds it. "
         f"Looked in: {', '.join(str(c) for c in candidates)}"
     )
 
@@ -149,6 +162,12 @@ def load_readmit(renamed: bool = True) -> pd.DataFrame:
             raise KeyError(f"Columns not in ATTRIBUTES (update data.py): {sorted(missing)}")
         df = df.rename(columns=RENAME)
     return df
+
+
+def load_synpuf() -> pd.DataFrame:
+    """The SynPUF modeling table: ``load_readmit()`` restricted to ages 18-100 (63,708 stays)."""
+    df = load_readmit(renamed=True)
+    return df.loc[df["age_at_admission"].between(*AGE_RANGE)].reset_index(drop=True)
 
 
 def patient_split(df: pd.DataFrame, test_size: float = 0.2, random_state: int = 0):
@@ -238,7 +257,7 @@ def list_cross_dataset_sources() -> dict[str, Path]:
     """Paths used by the cross-dataset pipeline (existence is not required)."""
     real = REPO_ROOT / "archive" / "real_world"
     return {
-        "cms_synthetic": find_cleaned_dir() / "readmit_df.parquet",
+        "cms_synthetic": Path(os.environ.get("CMS_OUTPUT_DIR", REPO_ROOT / "cleaned_data")) / "readmit_df.parquet",
         "uci_diabetes": real / "uci_diabetes" / "diabetic_data.csv",
         "cms_unplanned_hospital": real / "Unplanned_Hospital_Visits-Hospital.csv",
         "cms_hrrp": real / "FY_2026_Hospital_Readmissions_Reduction_Program_Hospital.csv",
