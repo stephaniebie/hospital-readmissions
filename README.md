@@ -72,7 +72,12 @@ pytest -q        # checks the SynPUF and UCI tables and the patient split; skipp
 README.md                        you are here
 docs/
   CLUSTERING_ASSOCIATION.md      association + clustering pipeline and first-pass findings (Jeremy)
+  PROJECT.md                     project overview from the proposal and checkpoint (pre-refactor, SynPUF only)
+  DATA.md                        DE-SynPUF source files and cleaned tables (pre-refactor)
+  FINAL_DELIVERABLES.md          final presentation / report / code checklist
 notebooks/
+  data-cleaning.ipynb            Phase 2 record: SynPUF cleaning with explanations, figures, cleaning log, data profile (code now in synpuf.py)
+  feature_selection.ipynb        Phase 3 record: column meanings and the experiment behind the 27 RECOMMENDED features
   preprocessing.ipynb            readmission labels (<30 / >30 / NO) on SynPUF, UCI and HDHI (Stephanie)
   real_world_cms_eda.ipynb       CMS hospital-level readmission EDA (Stephanie)
   real_vs_synthetic_eda.ipynb    SynPUF vs. real-world sources: rates, strata, patterns (Stephanie, Jeremy)
@@ -96,7 +101,7 @@ tests/                           data and split checks (pytest)
 results/model_tuning/            metrics tables saved by the model notebooks (committed; part of the final zip)
 ```
 
-Earlier work (Phase 1 EDA, the Phase 2 data-cleaning notebook, Phase 3 feature selection, and the team / project / data docs) was removed from this branch in the refactor and lives in the `main` branch history. `synpuf.py` is a line-for-line port of the old cleaning notebook.
+`data-cleaning.ipynb` and `feature_selection.ipynb` are kept as executed records of Phases 2 and 3; they read the older cleaned tables and are not meant to be re-run. `synpuf.py` is a line-for-line port of the cleaning notebook, and `data.py` holds the column dictionary and feature lists from feature selection. The Phase 1 EDA notebook and the team doc were removed in the refactor and live in the `main` branch history.
 
 ## How we work
 
