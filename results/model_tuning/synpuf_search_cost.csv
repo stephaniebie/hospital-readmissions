@@ -1,0 +1,7 @@
+,configs x folds,search_seconds
+tree | all 27,480,197.9108481000003
+tree | no same-year flags,480,157.02968859999964
+tree | admission-time,480,141.38752060000115
+forest | all 27,100,327.3753282999969
+forest | no same-year flags,100,319.3932827999997
+forest | admission-time,100,473.7282783999981

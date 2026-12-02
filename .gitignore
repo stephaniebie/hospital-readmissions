@@ -228,3 +228,5 @@ cleaned_data/
 *.parquet
 *.csv
 !docs/**/*.csv
+# Model results tables (small; part of the code + results zip)
+!results/**/*.csv

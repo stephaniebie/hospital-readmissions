@@ -1,0 +1,3 @@
+,configs x folds,search_seconds
+tree | all UCI,480,1162.5338316000016
+forest | all UCI,100,1271.3143256000003
